@@ -437,8 +437,8 @@ const KEY='auction_v1', $=(s,e=document)=>e.querySelector(s), $$=(s,e=document)=
 const blank=()=>({no:'',name:'',amt:'',page:0});
 const fresh=()=>({budget:200000,wheelN:150,removed:[],pdfName:'',pdfPages:0,teams:Array.from({length:12},(_,i)=>({name:'Team '+(i+1),logo:'',players:Array.from({length:11},blank)}))});
 let S; try{S=JSON.parse(localStorage.getItem(KEY))||fresh()}catch(e){S=fresh()}
-const U={tab:'dash',sub:'players',page:1,team:null}; let pdf=null, TH={}, muted=false;
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Storage full – logos may be too large','err')}};
+const U={tab:'dash',sub:'players',page:1,team:null}; let pdf=null, pdfFile=null, TH={}, muted=false;
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Storage full – logos may be too large','err')}try{window.auctionCloud?.queueSave?.(S)}catch(e){console.warn('Cloud save could not be queued',e)}};
 const fmt=n=>'₹'+(Number(n)||0).toLocaleString('en-IN');
 const filled=p=>p.no||p.name||p.amt;
 const spent=t=>t.players.reduce((a,p)=>a+(+p.amt||0),0), bal=t=>S.budget-spent(t), cnt=t=>t.players.filter(filled).length;
@@ -476,7 +476,24 @@ async function drawPage(n,canvas,scale=1.5){
  PC.set(key,off);while(PC.size>8)PC.delete(PC.keys().next().value);
  if(canvas._q!==my)return false;put(off);return true}
 const prefetch=n=>{if(!pdf||n<1||n>pdf.numPages)return;drawPage(n,document.createElement('canvas'),1.5).catch(()=>{})};
-async function loadPdf(file){const box=$('#up');box.style.display='block';const bar=$('#upb');try{await ensurePdf();const buf=await file.arrayBuffer();const task=pdfjsLib.getDocument({data:buf});task.onProgress=p=>{if(p.total)bar.style.width=Math.round(p.loaded/p.total*100)+'%'};pdf=await task.promise;PC.clear();document.body.classList.toggle('heavy',pdf.numPages>60);bar.style.width='100%';S.pdfName=file.name;S.pdfPages=pdf.numPages;TH={};U.page=1;save();toast(`Loaded ${pdf.numPages} pages`,'ok');setTimeout(render,500)}catch(e){console.error(e);toast('PDF error: '+(e&&e.message?e.message:'could not read file'),'err')}}
+async function loadPdf(file){pdfFile=file;const box=$('#up');box.style.display='block';const bar=$('#upb');try{await ensurePdf();const buf=await file.arrayBuffer();const task=pdfjsLib.getDocument({data:buf});task.onProgress=p=>{if(p.total)bar.style.width=Math.round(p.loaded/p.total*100)+'%'};pdf=await task.promise;PC.clear();document.body.classList.toggle('heavy',pdf.numPages>60);bar.style.width='100%';S.pdfName=file.name;S.pdfPages=pdf.numPages;TH={};U.page=1;save();if(window.auctionCloud?.isAdmin?.()){try{S.pdfUrl=await window.auctionCloud.uploadPdf(file);save();toast('PDF uploaded to cloud for other devices.','ok')}catch(cloudError){console.warn('PDF cloud upload failed',cloudError);toast('PDF loaded here, but cloud upload failed. Check Firebase Storage.','err')}}toast(`Loaded ${pdf.numPages} pages`,'ok');setTimeout(render,500)}catch(e){console.error(e);toast('PDF error: '+(e&&e.message?e.message:'could not read file'),'err')}}
+
+async function loadPdfFromUrl(url,name){
+ try{
+  await ensurePdf();
+  const task=pdfjsLib.getDocument(url);
+  pdf=await task.promise;
+  PC.clear();
+  document.body.classList.toggle('heavy',pdf.numPages>60);
+  S.pdfName=name||S.pdfName||'Auction PDF';
+  S.pdfPages=pdf.numPages;
+  TH={};
+  U.page=Math.max(1,Math.min(U.page||1,pdf.numPages));
+  render();
+  if(typeof stInit==='function')stInit(true).then(m=>{if(typeof stSend==='function')stSend(m);if(typeof stSend2==='function')stSend2(m)});
+ }catch(e){console.error('Cloud PDF load failed:',e);toast('Could not load the shared PDF on this device.','err')}
+}
+
 
 /* ---------- Views ---------- */
 function render(){$('#view').innerHTML=({dash:vDash,manage:vManage,teams:vTeams})[U.tab]();$('#view').classList.remove('view');void $('#view').offsetWidth;$('#view').classList.add('view');after()}
@@ -2585,16 +2602,159 @@ document.addEventListener('click',e=>{if(e.target.closest&&e.target.closest('.bt
  const _dw=drawWheel;drawWheel=function(){const r=_dw.apply(this,arguments);try{const on=!!classicWheel.logoSrc();$$('.spin').forEach(b=>b.classList.toggle('lg',on))}catch(e){}return r};
 })();
 </script>
-  <script type="module">
-  import { login, saveAuction, watchAuction }
-    from "./firebase.js";
 
-  // Makes these functions available to your existing page
-  window.auctionCloud = {
-    login,
-    saveAuction,
-    watchAuction
+<script>
+/* ===== A7 Auction · Firebase bridge and login panel ===== */
+window.A7AuctionBridge = {
+  getState: () => S,
+  getPdfFile: () => pdfFile,
+  applyState: data => {
+    if (!data || !Array.isArray(data.teams)) return;
+    S = data;
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
+    try {
+      render();
+      if (S.pdfUrl && !pdf) {
+        loadPdfFromUrl(S.pdfUrl, S.pdfName);
+      } else if (typeof stInit === 'function') {
+        stInit(true).then(m => {
+          if (typeof stSend === 'function') stSend(m);
+          if (typeof stSend2 === 'function') stSend2(m);
+        });
+      }
+    } catch (e) { console.warn('Could not refresh auction display', e); }
+  }
+};
+
+window.A7CloudSetStatus = (message, connected=false) => {
+  const b = document.getElementById('cloudOpen');
+  if (b) {
+    b.textContent = connected ? '☁ Cloud: Live' : '☁ Cloud Sync';
+    b.title = message || '';
+  }
+  const s = document.getElementById('cloudStatus');
+  if (s) s.textContent = message || 'Not connected';
+};
+
+function openA7CloudPanel() {
+  if (!window.auctionCloud) {
+    toast('Cloud module is still loading. Please try again.', 'err');
+    return;
+  }
+  const o = modal(`
+    <div class="row sp" style="margin-bottom:10px">
+      <div><h2 style="font-size:21px">☁ Auction Cloud Sync</h2>
+      <p class="m">Save and sync this auction across devices.</p></div>
+      <button class="btn" id="cloudClose">✕</button>
+    </div>
+    <div class="tile" style="margin:12px 0">
+      <b id="cloudStatus">Checking connection…</b>
+      <small>Admin signs in to save changes. Other devices can view live updates.</small>
+    </div>
+    <div class="field"><label>Admin email</label><input id="cloudEmail" type="email" autocomplete="username" placeholder="Your Firebase admin email"></div>
+    <div class="field"><label>Password</label><input id="cloudPassword" type="password" autocomplete="current-password" placeholder="Firebase password"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px">
+      <button class="btn" id="cloudLogout">Sign out</button>
+      <button class="btn pri" id="cloudLogin">Connect admin account</button>
+    </div>
+    <p class="m" style="margin-top:12px">Keep the admin password private. View-only devices do not need to sign in when Firestore read access is configured as described.</p>
+  `);
+  const $c = (q) => o.querySelector(q);
+  $c('#cloudClose').onclick = () => o.remove();
+  $c('#cloudLogin').onclick = async () => {
+    const email = $c('#cloudEmail').value.trim();
+    const password = $c('#cloudPassword').value;
+    if (!email || !password) { toast('Enter your admin email and password.', 'err'); return; }
+    $c('#cloudLogin').disabled = true;
+    $c('#cloudLogin').textContent = 'Connecting…';
+    try {
+      await window.auctionCloud.login(email, password);
+      const cloudState = await window.auctionCloud.getAuction();
+      if (cloudState) {
+        window.A7AuctionBridge.applyState(cloudState);
+        toast('Latest auction restored from Firebase.', 'ok');
+      } else {
+        const localPdf = window.A7AuctionBridge.getPdfFile();
+        if (localPdf) {
+          const pdfUrl = await window.auctionCloud.uploadPdf(localPdf);
+          const state = window.A7AuctionBridge.getState();
+          state.pdfUrl = pdfUrl;
+        }
+        await window.auctionCloud.saveAuction(window.A7AuctionBridge.getState());
+        toast('Your current auction was saved to Firebase.', 'ok');
+      }
+      window.A7CloudSetStatus('Admin connected · changes sync automatically', true);
+      $c('#cloudStatus').textContent = 'Admin connected · live sync active';
+      $c('#cloudPassword').value = '';
+    } catch (e) {
+      console.error(e);
+      toast('Cloud connection failed: ' + (e.message || e.code || 'check Firebase settings'), 'err');
+      $c('#cloudStatus').textContent = 'Connection failed — check Firebase settings and Firestore rules.';
+    } finally {
+      $c('#cloudLogin').disabled = false;
+      $c('#cloudLogin').textContent = 'Connect admin account';
+    }
   };
+  $c('#cloudLogout').onclick = async () => {
+    try {
+      await window.auctionCloud.logout();
+      $c('#cloudStatus').textContent = 'Signed out · view-only mode';
+      window.A7CloudSetStatus('Signed out · view-only mode', false);
+      toast('Admin signed out. This device is now view-only.', 'info');
+    } catch (e) { toast('Could not sign out: ' + (e.message || ''), 'err'); }
+  };
+  $c('#cloudStatus').textContent = window.auctionCloud.statusText();
+}
+const cloudButton = document.getElementById('theme');
+if (cloudButton && cloudButton.parentElement) {
+  const b = document.createElement('button');
+  b.className = 'btn';
+  b.id = 'cloudOpen';
+  b.style.cssText = 'padding:5px 10px;margin-right:6px';
+  b.textContent = '☁ Cloud Sync';
+  b.onclick = openA7CloudPanel;
+  cloudButton.parentElement.insertBefore(b, cloudButton);
+}
+</script>
+<script type="module">
+import {
+  login, logout, saveAuction, getAuction, watchAuction,
+  uploadPdf, isAdmin, queueSave, statusText, onAuthStateChanged
+} from "./firebase.js";
+
+window.auctionCloud = {
+  login, logout, saveAuction, getAuction, watchAuction,
+  uploadPdf, isAdmin, queueSave, statusText
+};
+
+let applyingSnapshot = false;
+let lastStateJson = '';
+
+watchAuction(data => {
+  if (!data) return;
+  const state = data.state || data;
+  if (!state || !Array.isArray(state.teams)) return;
+  const json = JSON.stringify(state);
+  if (json === lastStateJson) return;
+  lastStateJson = json;
+  const localJson = JSON.stringify(window.A7AuctionBridge.getState());
+  if (json !== localJson) {
+    applyingSnapshot = true;
+    window.A7AuctionBridge.applyState(state);
+    applyingSnapshot = false;
+  }
+  window.A7CloudSetStatus('Connected · receiving live auction updates', false);
+}, error => {
+  console.error('Auction cloud listener:', error);
+  window.A7CloudSetStatus('Cloud unavailable · check Firestore rules or internet', false);
+});
+
+onAuthStateChanged(user => {
+  if (user) window.A7CloudSetStatus('Admin signed in · changes sync automatically', true);
+  else window.A7CloudSetStatus('View-only mode · sign in on the admin device to save', false);
+});
+
+window.A7CloudReady = true;
 </script>
 </body>
 </html>
