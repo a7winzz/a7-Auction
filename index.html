@@ -2585,5 +2585,16 @@ document.addEventListener('click',e=>{if(e.target.closest&&e.target.closest('.bt
  const _dw=drawWheel;drawWheel=function(){const r=_dw.apply(this,arguments);try{const on=!!classicWheel.logoSrc();$$('.spin').forEach(b=>b.classList.toggle('lg',on))}catch(e){}return r};
 })();
 </script>
+  <script type="module">
+  import { login, saveAuction, watchAuction }
+    from "./firebase.js";
+
+  // Makes these functions available to your existing page
+  window.auctionCloud = {
+    login,
+    saveAuction,
+    watchAuction
+  };
+</script>
 </body>
 </html>
