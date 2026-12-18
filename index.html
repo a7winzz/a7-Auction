@@ -437,8 +437,8 @@ const KEY='auction_v1', $=(s,e=document)=>e.querySelector(s), $$=(s,e=document)=
 const blank=()=>({no:'',name:'',amt:'',page:0});
 const fresh=()=>({budget:200000,wheelN:150,removed:[],pdfName:'',pdfPages:0,teams:Array.from({length:12},(_,i)=>({name:'Team '+(i+1),logo:'',players:Array.from({length:11},blank)}))});
 let S; try{S=JSON.parse(localStorage.getItem(KEY))||fresh()}catch(e){S=fresh()}
-const U={tab:'dash',sub:'players',page:1,team:null}; let pdf=null, pdfFile=null, TH={}, muted=false;
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Storage full – logos may be too large','err')}try{window.auctionCloud?.queueSave?.(S)}catch(e){console.warn('Cloud save could not be queued',e)}};
+const U={tab:'dash',sub:'players',page:1,team:null}; let pdf=null, TH={}, muted=false;
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Storage full – logos may be too large','err')}try{window.auctionCloudSave&&window.auctionCloudSave()}catch(e){}};
 const fmt=n=>'₹'+(Number(n)||0).toLocaleString('en-IN');
 const filled=p=>p.no||p.name||p.amt;
 const spent=t=>t.players.reduce((a,p)=>a+(+p.amt||0),0), bal=t=>S.budget-spent(t), cnt=t=>t.players.filter(filled).length;
@@ -476,24 +476,7 @@ async function drawPage(n,canvas,scale=1.5){
  PC.set(key,off);while(PC.size>8)PC.delete(PC.keys().next().value);
  if(canvas._q!==my)return false;put(off);return true}
 const prefetch=n=>{if(!pdf||n<1||n>pdf.numPages)return;drawPage(n,document.createElement('canvas'),1.5).catch(()=>{})};
-async function loadPdf(file){pdfFile=file;const box=$('#up');box.style.display='block';const bar=$('#upb');try{await ensurePdf();const buf=await file.arrayBuffer();const task=pdfjsLib.getDocument({data:buf});task.onProgress=p=>{if(p.total)bar.style.width=Math.round(p.loaded/p.total*100)+'%'};pdf=await task.promise;PC.clear();document.body.classList.toggle('heavy',pdf.numPages>60);bar.style.width='100%';S.pdfName=file.name;S.pdfPages=pdf.numPages;TH={};U.page=1;save();if(window.auctionCloud?.isAdmin?.()){try{S.pdfUrl=await window.auctionCloud.uploadPdf(file);save();toast('PDF uploaded to cloud for other devices.','ok')}catch(cloudError){console.warn('PDF cloud upload failed',cloudError);toast('PDF loaded here, but cloud upload failed. Check Firebase Storage.','err')}}toast(`Loaded ${pdf.numPages} pages`,'ok');setTimeout(render,500)}catch(e){console.error(e);toast('PDF error: '+(e&&e.message?e.message:'could not read file'),'err')}}
-
-async function loadPdfFromUrl(url,name){
- try{
-  await ensurePdf();
-  const task=pdfjsLib.getDocument(url);
-  pdf=await task.promise;
-  PC.clear();
-  document.body.classList.toggle('heavy',pdf.numPages>60);
-  S.pdfName=name||S.pdfName||'Auction PDF';
-  S.pdfPages=pdf.numPages;
-  TH={};
-  U.page=Math.max(1,Math.min(U.page||1,pdf.numPages));
-  render();
-  if(typeof stInit==='function')stInit(true).then(m=>{if(typeof stSend==='function')stSend(m);if(typeof stSend2==='function')stSend2(m)});
- }catch(e){console.error('Cloud PDF load failed:',e);toast('Could not load the shared PDF on this device.','err')}
-}
-
+async function loadPdf(file){const box=$('#up');box.style.display='block';const bar=$('#upb');try{await ensurePdf();const buf=await file.arrayBuffer();const task=pdfjsLib.getDocument({data:buf});task.onProgress=p=>{if(p.total)bar.style.width=Math.round(p.loaded/p.total*100)+'%'};pdf=await task.promise;PC.clear();document.body.classList.toggle('heavy',pdf.numPages>60);bar.style.width='100%';S.pdfName=file.name;S.pdfPages=pdf.numPages;TH={};U.page=1;save();toast(`Loaded ${pdf.numPages} pages`,'ok');setTimeout(render,500)}catch(e){console.error(e);toast('PDF error: '+(e&&e.message?e.message:'could not read file'),'err')}}
 
 /* ---------- Views ---------- */
 function render(){$('#view').innerHTML=({dash:vDash,manage:vManage,teams:vTeams})[U.tab]();$('#view').classList.remove('view');void $('#view').offsetWidth;$('#view').classList.add('view');after()}
@@ -806,7 +789,56 @@ function openStudio(r){const k=r==='t'?'w2':'w';let w=ST[k]&&!ST[k].closed?ST[k]
  if(!w){toast('Popup blocked – allow pop-ups for this page and try again','err');return}
  ST[k]=w;
  if(w.__studioReady){w.focus();if(r==='t')stSend2(tinit(true));else stInit(true).then(stSend);toast('Studio re-synced','ok');stLive();return}
- w.document.open();w.document.write('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+(r==='t'?'Teams':'Auction')+' · Studio</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Sora:wght@600;700;800&display=swap" rel="stylesheet"><style>'+STUDIO_CSS+'</style></head><body>'+STUDIO_HTML+'</body></html>');w.document.close();
+ w.document.open();w.document.write('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+(r==='t'?'Teams':'Auction')+' · Studio</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Sora:wght@600;700;800&display=swap" rel="stylesheet"><style>'+STUDIO_CSS+'</style></head><body>'+STUDIO_HTML+'
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+/* Auction by Alwin — Supabase cloud sync + admin/viewer modes */
+(()=>{
+ const SB_URL='https://ygxuymzvimwxztowmyem.supabase.co';
+ const SB_KEY='sb_publishable_jOMp2Q_PMLmWLfuXplGWZg_e_cEbOLa';
+ const ADMIN_EMAIL='a7winzz@gmail.com';
+ const mode=(location.pathname.toLowerCase().includes('live')||new URLSearchParams(location.search).get('mode')==='viewer')?'viewer':'admin';
+ const sb=window.supabase.createClient(SB_URL,SB_KEY);
+ let session=null,saveTimer=null,channel=null,viewerLast=null;
+ const style=document.createElement('style');style.textContent=`
+ #auction-auth{position:fixed;inset:0;z-index:100000;background:radial-gradient(70vmax 55vmax at 15% 15%,#233b9a,transparent 65%),#05091d;display:grid;place-items:center;padding:22px;color:#f5f7ff;font-family:Inter,system-ui,sans-serif}
+ #auction-auth .panel{width:min(440px,100%);background:#101a35;border:1px solid #34466f;border-radius:22px;padding:30px;box-shadow:0 25px 80px #0008}
+ #auction-auth h1{font-size:27px;margin:0 0 8px}#auction-auth p{color:#aab7d5;line-height:1.5}
+ #auction-auth label{display:block;font-size:13px;color:#c4cde2;margin:15px 0 6px}#auction-auth input{width:100%;box-sizing:border-box;padding:13px 14px;border-radius:10px;border:1px solid #42547b;background:#091329;color:#fff;font-size:16px}
+ #auction-auth button{width:100%;padding:13px;border:0;border-radius:10px;background:#6b8cff;color:#07112e;font-weight:800;font-size:15px;margin-top:18px;cursor:pointer}#auction-auth .err{color:#ff9b9b;min-height:20px;font-size:13px}
+ #auction-viewer{min-height:100vh;background:radial-gradient(80vmax 60vmax at 15% 0%,#172c67,transparent 65%),#070d20;color:#f5f7ff;padding:clamp(16px,3vw,36px);font-family:Inter,system-ui,sans-serif;box-sizing:border-box}
+ #auction-viewer .vhead{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap;margin-bottom:25px}#auction-viewer .vhead h1{font-size:clamp(23px,4vw,38px);margin:0;letter-spacing:.04em}#auction-viewer .muted{color:#a9b6d4}
+ #auction-viewer .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin:18px 0 28px}#auction-viewer .stat,#auction-viewer .team{background:#111d39;border:1px solid #2c3c61;border-radius:16px;padding:17px}#auction-viewer .stat small{color:#a9b6d4;display:block;margin-bottom:8px}#auction-viewer .stat b{font-size:clamp(22px,3vw,30px)}
+ #auction-viewer h2{font-size:21px;margin:24px 0 12px}#auction-viewer .teams{display:grid;grid-template-columns:repeat(auto-fit,minmax(255px,1fr));gap:12px}#auction-viewer .teamtop{display:flex;justify-content:space-between;gap:10px;align-items:center}#auction-viewer .teamtop b{font-size:17px}#auction-viewer .teamtop strong{color:#a9c2ff}#auction-viewer ul{padding-left:20px;margin:12px 0 0;color:#d8e0f2}#auction-viewer li{padding:4px 0;font-size:14px}#auction-viewer .feed{background:#111d39;border:1px solid #2c3c61;border-radius:16px;overflow:hidden}#auction-viewer table{width:100%;border-collapse:collapse}#auction-viewer th,#auction-viewer td{text-align:left;padding:12px 14px;border-bottom:1px solid #293858;font-size:14px}#auction-viewer th{color:#a9b6d4;font-size:12px;text-transform:uppercase}#auction-viewer .pill{border-radius:99px;padding:4px 9px;font-size:11px;font-weight:800;background:#173f35;color:#8ef0c1}#auction-viewer .pill.uns{background:#4a2b1d;color:#ffc28d}#auction-viewer .empty{padding:20px;color:#a9b6d4}
+ `;document.head.append(style);
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const filled=p=>p&&(p.no||p.name||p.amt);
+ const stats=()=>{const teams=S.teams||[],sold=teams.reduce((a,t)=>a+(t.players||[]).filter(filled).length,0),uns=(S.unsold||[]).length,remaining=Math.max(0,(S.wheelN||0)-(S.removed||[]).length);return{teams,sold,uns,remaining}};
+ function viewerMarkup(){const {teams,sold,uns,remaining}=stats();const budget=Number(S.budget)||0;const last=S.lastSale||(()=>{for(let i=teams.length-1;i>=0;i--){const ps=teams[i].players||[];for(let j=ps.length-1;j>=0;j--){const p=ps[j];if(filled(p))return{p,t:teams[i]}}}return null})();const spinResult=S.lastSpin||null;
+ const teamHtml=teams.map(t=>{const ps=(t.players||[]).filter(filled);const spend=ps.reduce((a,p)=>a+(Number(p.amt)||0),0);return `<article class="team"><div class="teamtop"><b>${esc(t.name)}</b><strong>${ps.length}/11 players</strong></div><p class="muted" style="font-size:13px;margin:8px 0">Spent ₹${spend.toLocaleString('en-IN')} · Balance ₹${(budget-spend).toLocaleString('en-IN')} · Need ${Math.max(0,11-ps.length)}</p><ul>${ps.length?ps.map(p=>`<li><b>#${esc(p.no||p.page||'—')}</b> · ${esc(p.name||'Player')} · ₹${(Number(p.amt)||0).toLocaleString('en-IN')}</li>`).join(''):'<li class="muted">No players sold yet</li>'}</ul></article>`}).join('');
+ const soldRows=teams.flatMap(t=>(t.players||[]).filter(filled).map(p=>({p,t}))).map(({p,t})=>`<tr><td>#${esc(p.no||p.page||'—')}</td><td>${esc(p.name||'Player')}</td><td>${esc(t.name)}</td><td>₹${(Number(p.amt)||0).toLocaleString('en-IN')}</td><td><span class="pill">SOLD</span></td></tr>`).join('');
+ const unsRows=(S.unsold||[]).map(n=>`<tr><td>#${esc(n)}</td><td>—</td><td>—</td><td>—</td><td><span class="pill uns">UNSOLD</span></td></tr>`).join('');
+ return `<div class="vhead"><div><h1>AUCTION BY ALWIN</h1><div class="muted">LIVE AUCTION · PUBLIC VIEW</div></div><div class="muted" id="live-status">● LIVE SYNC CONNECTED</div></div>
+ <div class="stats"><div class="stat"><small>Current spin number</small><b>${spinResult?'#'+esc(spinResult.number):'—'}</b></div><div class="stat"><small>Players sold</small><b>${sold}</b></div><div class="stat"><small>Players unsold</small><b>${uns}</b></div><div class="stat"><small>Players remaining on wheel*</small><b>${remaining}</b></div><div class="stat"><small>Teams</small><b>${teams.length}</b></div></div>
+ <h2>Latest recorded sale</h2><div class="feed">${last?`<table><thead><tr><th>Player no.</th><th>Player</th><th>Team</th><th>Amount</th></tr></thead><tbody><tr><td>#${esc(last.p.no||last.p.page||'—')}</td><td>${esc(last.p.name||'Player')}</td><td>${esc(last.t.name)}</td><td>₹${(Number(last.p.amt)||0).toLocaleString('en-IN')}</td></tr></tbody></table>`:'<div class="empty">No player has been sold yet.</div>'}</div>
+ <h2>Team-wise squads and balances</h2><div class="teams">${teamHtml}</div>
+ <h2>Auction results</h2><div class="feed">${soldRows||unsRows?`<table><thead><tr><th>No.</th><th>Player</th><th>Team</th><th>Amount</th><th>Status</th></tr></thead><tbody>${soldRows}${unsRows}</tbody></table>`:'<div class="empty">Auction results will appear here.</div>'}</div>
+ <p class="muted" style="font-size:12px;margin-top:20px">*Wheel remaining is calculated from configured numbers minus removed numbers. Players added outside the configured range may affect this estimate.</p>`}
+ function renderViewer(){let root=document.getElementById('auction-viewer');if(!root){root=document.createElement('div');root.id='auction-viewer';document.body.append(root)}root.innerHTML=viewerMarkup()}
+ function authUI(){document.querySelector('.wrap').style.display='none';const box=document.createElement('div');box.id='auction-auth';box.innerHTML=`<div class="panel"><h1>AUCTION ADMIN</h1><p>Sign in with the authorised administrator account to control the live auction.</p><form id="admin-login"><label>Email</label><input id="admin-email" type="email" autocomplete="username" value="${ADMIN_EMAIL}" required><label>Password</label><input id="admin-password" type="password" autocomplete="current-password" required><div class="err" id="login-error"></div><button type="submit">Sign in to Admin Panel</button></form><p style="font-size:12px">Admin access is restricted to the authorised email account.</p></div>`;document.body.append(box);box.querySelector('form').addEventListener('submit',async e=>{e.preventDefault();const b=box.querySelector('button'),err=box.querySelector('#login-error');b.disabled=true;b.textContent='Signing in…';err.textContent='';const email=box.querySelector('#admin-email').value.trim().toLowerCase(),password=box.querySelector('#admin-password').value;const {data,error}=await sb.auth.signInWithPassword({email,password});if(error||email!==ADMIN_EMAIL){await sb.auth.signOut();err.textContent=error?error.message:'This account is not authorised.';b.disabled=false;b.textContent='Sign in to Admin Panel';return}session=data.session;box.remove();document.querySelector('.wrap').style.display='';await startAdmin()})}
+ async function readCloud(){const {data,error}=await sb.from('auction_state').select('payload').eq('id',1).maybeSingle();if(error)throw error;if(data?.payload){S=Object.assign(fresh(),data.payload);S.unsold=S.unsold||[];localStorage.setItem(KEY,JSON.stringify(S));return true}return false}
+ async function writeCloud(){if(!session||mode!=='admin')return;const payload=JSON.parse(JSON.stringify(S));const {error}=await sb.from('auction_state').upsert({id:1,payload,updated_by:session.user.id,updated_at:new Date().toISOString()},{onConflict:'id'});if(error){console.error(error);if(window.toast)toast('Cloud save failed: '+error.message,'err')}}
+ window.auctionCloudSave=()=>{if(mode!=='admin'||!session)return;clearTimeout(saveTimer);saveTimer=setTimeout(writeCloud,300)};
+ function subscribe(){if(channel)sb.removeChannel(channel);channel=sb.channel('auction-state-live').on('postgres_changes',{event:'UPDATE',schema:'public',table:'auction_state',filter:'id=eq.1'},payload=>{if(!payload.new?.payload)return;S=Object.assign(fresh(),payload.new.payload);S.unsold=S.unsold||[];localStorage.setItem(KEY,JSON.stringify(S));if(mode==='viewer')renderViewer();else if(!document.querySelector('.ov'))render()}).subscribe(status=>{const el=document.getElementById('live-status');if(el)el.textContent=status==='SUBSCRIBED'?'● LIVE SYNC CONNECTED':'○ RECONNECTING…'})}
+ async function startAdmin(){try{await readCloud();render();subscribe();}catch(e){toast('Could not load cloud auction: '+e.message,'err')}}
+ async function startViewer(){document.querySelector('.wrap').style.display='none';const {data,error}=await sb.from('auction_state').select('payload').eq('id',1).maybeSingle();if(error){document.body.insertAdjacentHTML('beforeend',`<div id="auction-viewer">Could not load live auction: ${esc(error.message)}</div>`);return}if(data?.payload)S=Object.assign(fresh(),data.payload);S.unsold=S.unsold||[];renderViewer();subscribe()}
+ const _cloudResult=result;result=function(k,v){S.lastSpin={number:v,kind:k==='uns'?'unsold':'main',at:new Date().toISOString()};save();return _cloudResult(k,v)};const _cloudSold=soldAnim;soldAnim=async function(pg,amt,t){const found=soldTo(pg);S.lastSale={p:found?found.p:{no:pg,name:'Player '+pg,amt},t:{name:t.name},at:new Date().toISOString()};save();return _cloudSold(pg,amt,t)};
+ async function boot(){if(mode==='viewer'){await startViewer();return}document.querySelector('.wrap').style.display='none';const {data}=await sb.auth.getSession();if(data.session){session=data.session;if(session.user.email?.toLowerCase()===ADMIN_EMAIL){document.querySelector('.wrap').style.display='';await startAdmin();return}await sb.auth.signOut()}authUI()}
+ boot();
+})();
+</script>
+
+</body></html>');w.document.close();
  const s=w.document.createElement('script');s.textContent='window.__role="'+(r==='t'?'t':'a')+'";('+studioMain.toString()+')()';w.document.body.appendChild(s);w.focus();toast((r==='t'?'Teams':'Auction')+' studio opened','ok');setTimeout(stLive,300)}
 
 /* ---- hooks: stream dashboard actions to the studio ---- */
@@ -1961,7 +1993,56 @@ window.__wmPdf=doc=>{const w=WMS[0];if(!(w&&w.src))return;let gs;try{gs=new doc.
   for(let p=1;p<=n;p++){doc.setPage(p);doc.saveGraphicsState();doc.setGState(gs);doc.addImage(w.src,'PNG',(pw-W)/2,(ph-H)/2,W,H);doc.restoreGraphicsState()}}catch(e){console.warn('wm pdf',e)}};
 /* ---- live studio preview (picture-in-picture on the Story tab) ---- */
 const PV={f:null,box:null,ready:false,hidden:false,size:0};const PVW=[300,440,620];
-function pvDoc(){return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Sora:wght@600;700;800&display=swap" rel="stylesheet"><style>'+STUDIO_CSS+'</style></head><body>'+STUDIO_HTML+'<scr'+'ipt>window.__role="a";window.__pv=true;('+studioMain.toString()+')()</scr'+'ipt></body></html>'}
+function pvDoc(){return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Sora:wght@600;700;800&display=swap" rel="stylesheet"><style>'+STUDIO_CSS+'</style></head><body>'+STUDIO_HTML+'<scr'+'ipt>window.__role="a";window.__pv=true;('+studioMain.toString()+')()</scr'+'ipt>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+/* Auction by Alwin — Supabase cloud sync + admin/viewer modes */
+(()=>{
+ const SB_URL='https://ygxuymzvimwxztowmyem.supabase.co';
+ const SB_KEY='sb_publishable_jOMp2Q_PMLmWLfuXplGWZg_e_cEbOLa';
+ const ADMIN_EMAIL='a7winzz@gmail.com';
+ const mode=(location.pathname.toLowerCase().includes('live')||new URLSearchParams(location.search).get('mode')==='viewer')?'viewer':'admin';
+ const sb=window.supabase.createClient(SB_URL,SB_KEY);
+ let session=null,saveTimer=null,channel=null,viewerLast=null;
+ const style=document.createElement('style');style.textContent=`
+ #auction-auth{position:fixed;inset:0;z-index:100000;background:radial-gradient(70vmax 55vmax at 15% 15%,#233b9a,transparent 65%),#05091d;display:grid;place-items:center;padding:22px;color:#f5f7ff;font-family:Inter,system-ui,sans-serif}
+ #auction-auth .panel{width:min(440px,100%);background:#101a35;border:1px solid #34466f;border-radius:22px;padding:30px;box-shadow:0 25px 80px #0008}
+ #auction-auth h1{font-size:27px;margin:0 0 8px}#auction-auth p{color:#aab7d5;line-height:1.5}
+ #auction-auth label{display:block;font-size:13px;color:#c4cde2;margin:15px 0 6px}#auction-auth input{width:100%;box-sizing:border-box;padding:13px 14px;border-radius:10px;border:1px solid #42547b;background:#091329;color:#fff;font-size:16px}
+ #auction-auth button{width:100%;padding:13px;border:0;border-radius:10px;background:#6b8cff;color:#07112e;font-weight:800;font-size:15px;margin-top:18px;cursor:pointer}#auction-auth .err{color:#ff9b9b;min-height:20px;font-size:13px}
+ #auction-viewer{min-height:100vh;background:radial-gradient(80vmax 60vmax at 15% 0%,#172c67,transparent 65%),#070d20;color:#f5f7ff;padding:clamp(16px,3vw,36px);font-family:Inter,system-ui,sans-serif;box-sizing:border-box}
+ #auction-viewer .vhead{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap;margin-bottom:25px}#auction-viewer .vhead h1{font-size:clamp(23px,4vw,38px);margin:0;letter-spacing:.04em}#auction-viewer .muted{color:#a9b6d4}
+ #auction-viewer .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin:18px 0 28px}#auction-viewer .stat,#auction-viewer .team{background:#111d39;border:1px solid #2c3c61;border-radius:16px;padding:17px}#auction-viewer .stat small{color:#a9b6d4;display:block;margin-bottom:8px}#auction-viewer .stat b{font-size:clamp(22px,3vw,30px)}
+ #auction-viewer h2{font-size:21px;margin:24px 0 12px}#auction-viewer .teams{display:grid;grid-template-columns:repeat(auto-fit,minmax(255px,1fr));gap:12px}#auction-viewer .teamtop{display:flex;justify-content:space-between;gap:10px;align-items:center}#auction-viewer .teamtop b{font-size:17px}#auction-viewer .teamtop strong{color:#a9c2ff}#auction-viewer ul{padding-left:20px;margin:12px 0 0;color:#d8e0f2}#auction-viewer li{padding:4px 0;font-size:14px}#auction-viewer .feed{background:#111d39;border:1px solid #2c3c61;border-radius:16px;overflow:hidden}#auction-viewer table{width:100%;border-collapse:collapse}#auction-viewer th,#auction-viewer td{text-align:left;padding:12px 14px;border-bottom:1px solid #293858;font-size:14px}#auction-viewer th{color:#a9b6d4;font-size:12px;text-transform:uppercase}#auction-viewer .pill{border-radius:99px;padding:4px 9px;font-size:11px;font-weight:800;background:#173f35;color:#8ef0c1}#auction-viewer .pill.uns{background:#4a2b1d;color:#ffc28d}#auction-viewer .empty{padding:20px;color:#a9b6d4}
+ `;document.head.append(style);
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const filled=p=>p&&(p.no||p.name||p.amt);
+ const stats=()=>{const teams=S.teams||[],sold=teams.reduce((a,t)=>a+(t.players||[]).filter(filled).length,0),uns=(S.unsold||[]).length,remaining=Math.max(0,(S.wheelN||0)-(S.removed||[]).length);return{teams,sold,uns,remaining}};
+ function viewerMarkup(){const {teams,sold,uns,remaining}=stats();const budget=Number(S.budget)||0;const last=S.lastSale||(()=>{for(let i=teams.length-1;i>=0;i--){const ps=teams[i].players||[];for(let j=ps.length-1;j>=0;j--){const p=ps[j];if(filled(p))return{p,t:teams[i]}}}return null})();const spinResult=S.lastSpin||null;
+ const teamHtml=teams.map(t=>{const ps=(t.players||[]).filter(filled);const spend=ps.reduce((a,p)=>a+(Number(p.amt)||0),0);return `<article class="team"><div class="teamtop"><b>${esc(t.name)}</b><strong>${ps.length}/11 players</strong></div><p class="muted" style="font-size:13px;margin:8px 0">Spent ₹${spend.toLocaleString('en-IN')} · Balance ₹${(budget-spend).toLocaleString('en-IN')} · Need ${Math.max(0,11-ps.length)}</p><ul>${ps.length?ps.map(p=>`<li><b>#${esc(p.no||p.page||'—')}</b> · ${esc(p.name||'Player')} · ₹${(Number(p.amt)||0).toLocaleString('en-IN')}</li>`).join(''):'<li class="muted">No players sold yet</li>'}</ul></article>`}).join('');
+ const soldRows=teams.flatMap(t=>(t.players||[]).filter(filled).map(p=>({p,t}))).map(({p,t})=>`<tr><td>#${esc(p.no||p.page||'—')}</td><td>${esc(p.name||'Player')}</td><td>${esc(t.name)}</td><td>₹${(Number(p.amt)||0).toLocaleString('en-IN')}</td><td><span class="pill">SOLD</span></td></tr>`).join('');
+ const unsRows=(S.unsold||[]).map(n=>`<tr><td>#${esc(n)}</td><td>—</td><td>—</td><td>—</td><td><span class="pill uns">UNSOLD</span></td></tr>`).join('');
+ return `<div class="vhead"><div><h1>AUCTION BY ALWIN</h1><div class="muted">LIVE AUCTION · PUBLIC VIEW</div></div><div class="muted" id="live-status">● LIVE SYNC CONNECTED</div></div>
+ <div class="stats"><div class="stat"><small>Current spin number</small><b>${spinResult?'#'+esc(spinResult.number):'—'}</b></div><div class="stat"><small>Players sold</small><b>${sold}</b></div><div class="stat"><small>Players unsold</small><b>${uns}</b></div><div class="stat"><small>Players remaining on wheel*</small><b>${remaining}</b></div><div class="stat"><small>Teams</small><b>${teams.length}</b></div></div>
+ <h2>Latest recorded sale</h2><div class="feed">${last?`<table><thead><tr><th>Player no.</th><th>Player</th><th>Team</th><th>Amount</th></tr></thead><tbody><tr><td>#${esc(last.p.no||last.p.page||'—')}</td><td>${esc(last.p.name||'Player')}</td><td>${esc(last.t.name)}</td><td>₹${(Number(last.p.amt)||0).toLocaleString('en-IN')}</td></tr></tbody></table>`:'<div class="empty">No player has been sold yet.</div>'}</div>
+ <h2>Team-wise squads and balances</h2><div class="teams">${teamHtml}</div>
+ <h2>Auction results</h2><div class="feed">${soldRows||unsRows?`<table><thead><tr><th>No.</th><th>Player</th><th>Team</th><th>Amount</th><th>Status</th></tr></thead><tbody>${soldRows}${unsRows}</tbody></table>`:'<div class="empty">Auction results will appear here.</div>'}</div>
+ <p class="muted" style="font-size:12px;margin-top:20px">*Wheel remaining is calculated from configured numbers minus removed numbers. Players added outside the configured range may affect this estimate.</p>`}
+ function renderViewer(){let root=document.getElementById('auction-viewer');if(!root){root=document.createElement('div');root.id='auction-viewer';document.body.append(root)}root.innerHTML=viewerMarkup()}
+ function authUI(){document.querySelector('.wrap').style.display='none';const box=document.createElement('div');box.id='auction-auth';box.innerHTML=`<div class="panel"><h1>AUCTION ADMIN</h1><p>Sign in with the authorised administrator account to control the live auction.</p><form id="admin-login"><label>Email</label><input id="admin-email" type="email" autocomplete="username" value="${ADMIN_EMAIL}" required><label>Password</label><input id="admin-password" type="password" autocomplete="current-password" required><div class="err" id="login-error"></div><button type="submit">Sign in to Admin Panel</button></form><p style="font-size:12px">Admin access is restricted to the authorised email account.</p></div>`;document.body.append(box);box.querySelector('form').addEventListener('submit',async e=>{e.preventDefault();const b=box.querySelector('button'),err=box.querySelector('#login-error');b.disabled=true;b.textContent='Signing in…';err.textContent='';const email=box.querySelector('#admin-email').value.trim().toLowerCase(),password=box.querySelector('#admin-password').value;const {data,error}=await sb.auth.signInWithPassword({email,password});if(error||email!==ADMIN_EMAIL){await sb.auth.signOut();err.textContent=error?error.message:'This account is not authorised.';b.disabled=false;b.textContent='Sign in to Admin Panel';return}session=data.session;box.remove();document.querySelector('.wrap').style.display='';await startAdmin()})}
+ async function readCloud(){const {data,error}=await sb.from('auction_state').select('payload').eq('id',1).maybeSingle();if(error)throw error;if(data?.payload){S=Object.assign(fresh(),data.payload);S.unsold=S.unsold||[];localStorage.setItem(KEY,JSON.stringify(S));return true}return false}
+ async function writeCloud(){if(!session||mode!=='admin')return;const payload=JSON.parse(JSON.stringify(S));const {error}=await sb.from('auction_state').upsert({id:1,payload,updated_by:session.user.id,updated_at:new Date().toISOString()},{onConflict:'id'});if(error){console.error(error);if(window.toast)toast('Cloud save failed: '+error.message,'err')}}
+ window.auctionCloudSave=()=>{if(mode!=='admin'||!session)return;clearTimeout(saveTimer);saveTimer=setTimeout(writeCloud,300)};
+ function subscribe(){if(channel)sb.removeChannel(channel);channel=sb.channel('auction-state-live').on('postgres_changes',{event:'UPDATE',schema:'public',table:'auction_state',filter:'id=eq.1'},payload=>{if(!payload.new?.payload)return;S=Object.assign(fresh(),payload.new.payload);S.unsold=S.unsold||[];localStorage.setItem(KEY,JSON.stringify(S));if(mode==='viewer')renderViewer();else if(!document.querySelector('.ov'))render()}).subscribe(status=>{const el=document.getElementById('live-status');if(el)el.textContent=status==='SUBSCRIBED'?'● LIVE SYNC CONNECTED':'○ RECONNECTING…'})}
+ async function startAdmin(){try{await readCloud();render();subscribe();}catch(e){toast('Could not load cloud auction: '+e.message,'err')}}
+ async function startViewer(){document.querySelector('.wrap').style.display='none';const {data,error}=await sb.from('auction_state').select('payload').eq('id',1).maybeSingle();if(error){document.body.insertAdjacentHTML('beforeend',`<div id="auction-viewer">Could not load live auction: ${esc(error.message)}</div>`);return}if(data?.payload)S=Object.assign(fresh(),data.payload);S.unsold=S.unsold||[];renderViewer();subscribe()}
+ const _cloudResult=result;result=function(k,v){S.lastSpin={number:v,kind:k==='uns'?'unsold':'main',at:new Date().toISOString()};save();return _cloudResult(k,v)};const _cloudSold=soldAnim;soldAnim=async function(pg,amt,t){const found=soldTo(pg);S.lastSale={p:found?found.p:{no:pg,name:'Player '+pg,amt},t:{name:t.name},at:new Date().toISOString()};save();return _cloudSold(pg,amt,t)};
+ async function boot(){if(mode==='viewer'){await startViewer();return}document.querySelector('.wrap').style.display='none';const {data}=await sb.auth.getSession();if(data.session){session=data.session;if(session.user.email?.toLowerCase()===ADMIN_EMAIL){document.querySelector('.wrap').style.display='';await startAdmin();return}await sb.auth.signOut()}authUI()}
+ boot();
+})();
+</script>
+
+</body></html>'}
 async function pvInit(){const m=await stInit(false);m.mode=(ST.mode==='team'||ST.mode==='teams')?ST.mode:'auction';if(m.mode==='team'&&!m.team)m.team=tdat(ST.team||0);return m}
 function pvScale(){if(!PV.box)return;const w=PVW[PV.size];PV.box.style.width=w+'px';PV.f.style.transform='scale('+(w-2)/1280+')'}
 function pvEnsure(){if(PV.box)return;const b=document.createElement('div');b.id='pv';b.innerHTML='<div class="pvh"><span><i></i>LIVE PREVIEW</span><div><button data-pv="size" title="Resize" aria-label="Resize preview">⤢</button><button data-pv="hide" title="Hide" aria-label="Hide preview">✕</button></div></div><div class="pvs"><iframe title="Live studio preview" tabindex="-1"></iframe></div>';document.body.append(b);PV.box=b;PV.f=$('iframe',b);
@@ -2603,158 +2684,53 @@ document.addEventListener('click',e=>{if(e.target.closest&&e.target.closest('.bt
 })();
 </script>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
-/* ===== A7 Auction · Firebase bridge and login panel ===== */
-window.A7AuctionBridge = {
-  getState: () => S,
-  getPdfFile: () => pdfFile,
-  applyState: data => {
-    if (!data || !Array.isArray(data.teams)) return;
-    S = data;
-    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
-    try {
-      render();
-      if (S.pdfUrl && !pdf) {
-        loadPdfFromUrl(S.pdfUrl, S.pdfName);
-      } else if (typeof stInit === 'function') {
-        stInit(true).then(m => {
-          if (typeof stSend === 'function') stSend(m);
-          if (typeof stSend2 === 'function') stSend2(m);
-        });
-      }
-    } catch (e) { console.warn('Could not refresh auction display', e); }
-  }
-};
-
-window.A7CloudSetStatus = (message, connected=false) => {
-  const b = document.getElementById('cloudOpen');
-  if (b) {
-    b.textContent = connected ? '☁ Cloud: Live' : '☁ Cloud Sync';
-    b.title = message || '';
-  }
-  const s = document.getElementById('cloudStatus');
-  if (s) s.textContent = message || 'Not connected';
-};
-
-function openA7CloudPanel() {
-  if (!window.auctionCloud) {
-    toast('Cloud module is still loading. Please try again.', 'err');
-    return;
-  }
-  const o = modal(`
-    <div class="row sp" style="margin-bottom:10px">
-      <div><h2 style="font-size:21px">☁ Auction Cloud Sync</h2>
-      <p class="m">Save and sync this auction across devices.</p></div>
-      <button class="btn" id="cloudClose">✕</button>
-    </div>
-    <div class="tile" style="margin:12px 0">
-      <b id="cloudStatus">Checking connection…</b>
-      <small>Admin signs in to save changes. Other devices can view live updates.</small>
-    </div>
-    <div class="field"><label>Admin email</label><input id="cloudEmail" type="email" autocomplete="username" placeholder="Your Firebase admin email"></div>
-    <div class="field"><label>Password</label><input id="cloudPassword" type="password" autocomplete="current-password" placeholder="Firebase password"></div>
-    <div class="row" style="justify-content:flex-end;margin-top:14px">
-      <button class="btn" id="cloudLogout">Sign out</button>
-      <button class="btn pri" id="cloudLogin">Connect admin account</button>
-    </div>
-    <p class="m" style="margin-top:12px">Keep the admin password private. View-only devices do not need to sign in when Firestore read access is configured as described.</p>
-  `);
-  const $c = (q) => o.querySelector(q);
-  $c('#cloudClose').onclick = () => o.remove();
-  $c('#cloudLogin').onclick = async () => {
-    const email = $c('#cloudEmail').value.trim();
-    const password = $c('#cloudPassword').value;
-    if (!email || !password) { toast('Enter your admin email and password.', 'err'); return; }
-    $c('#cloudLogin').disabled = true;
-    $c('#cloudLogin').textContent = 'Connecting…';
-    try {
-      await window.auctionCloud.login(email, password);
-      const cloudState = await window.auctionCloud.getAuction();
-      if (cloudState) {
-        window.A7AuctionBridge.applyState(cloudState);
-        toast('Latest auction restored from Firebase.', 'ok');
-      } else {
-        const localPdf = window.A7AuctionBridge.getPdfFile();
-        if (localPdf) {
-          const pdfUrl = await window.auctionCloud.uploadPdf(localPdf);
-          const state = window.A7AuctionBridge.getState();
-          state.pdfUrl = pdfUrl;
-        }
-        await window.auctionCloud.saveAuction(window.A7AuctionBridge.getState());
-        toast('Your current auction was saved to Firebase.', 'ok');
-      }
-      window.A7CloudSetStatus('Admin connected · changes sync automatically', true);
-      $c('#cloudStatus').textContent = 'Admin connected · live sync active';
-      $c('#cloudPassword').value = '';
-    } catch (e) {
-      console.error(e);
-      toast('Cloud connection failed: ' + (e.message || e.code || 'check Firebase settings'), 'err');
-      $c('#cloudStatus').textContent = 'Connection failed — check Firebase settings and Firestore rules.';
-    } finally {
-      $c('#cloudLogin').disabled = false;
-      $c('#cloudLogin').textContent = 'Connect admin account';
-    }
-  };
-  $c('#cloudLogout').onclick = async () => {
-    try {
-      await window.auctionCloud.logout();
-      $c('#cloudStatus').textContent = 'Signed out · view-only mode';
-      window.A7CloudSetStatus('Signed out · view-only mode', false);
-      toast('Admin signed out. This device is now view-only.', 'info');
-    } catch (e) { toast('Could not sign out: ' + (e.message || ''), 'err'); }
-  };
-  $c('#cloudStatus').textContent = window.auctionCloud.statusText();
-}
-const cloudButton = document.getElementById('theme');
-if (cloudButton && cloudButton.parentElement) {
-  const b = document.createElement('button');
-  b.className = 'btn';
-  b.id = 'cloudOpen';
-  b.style.cssText = 'padding:5px 10px;margin-right:6px';
-  b.textContent = '☁ Cloud Sync';
-  b.onclick = openA7CloudPanel;
-  cloudButton.parentElement.insertBefore(b, cloudButton);
-}
+/* Auction by Alwin — Supabase cloud sync + admin/viewer modes */
+(()=>{
+ const SB_URL='https://ygxuymzvimwxztowmyem.supabase.co';
+ const SB_KEY='sb_publishable_jOMp2Q_PMLmWLfuXplGWZg_e_cEbOLa';
+ const ADMIN_EMAIL='a7winzz@gmail.com';
+ const mode=(location.pathname.toLowerCase().includes('live')||new URLSearchParams(location.search).get('mode')==='viewer')?'viewer':'admin';
+ const sb=window.supabase.createClient(SB_URL,SB_KEY);
+ let session=null,saveTimer=null,channel=null,viewerLast=null;
+ const style=document.createElement('style');style.textContent=`
+ #auction-auth{position:fixed;inset:0;z-index:100000;background:radial-gradient(70vmax 55vmax at 15% 15%,#233b9a,transparent 65%),#05091d;display:grid;place-items:center;padding:22px;color:#f5f7ff;font-family:Inter,system-ui,sans-serif}
+ #auction-auth .panel{width:min(440px,100%);background:#101a35;border:1px solid #34466f;border-radius:22px;padding:30px;box-shadow:0 25px 80px #0008}
+ #auction-auth h1{font-size:27px;margin:0 0 8px}#auction-auth p{color:#aab7d5;line-height:1.5}
+ #auction-auth label{display:block;font-size:13px;color:#c4cde2;margin:15px 0 6px}#auction-auth input{width:100%;box-sizing:border-box;padding:13px 14px;border-radius:10px;border:1px solid #42547b;background:#091329;color:#fff;font-size:16px}
+ #auction-auth button{width:100%;padding:13px;border:0;border-radius:10px;background:#6b8cff;color:#07112e;font-weight:800;font-size:15px;margin-top:18px;cursor:pointer}#auction-auth .err{color:#ff9b9b;min-height:20px;font-size:13px}
+ #auction-viewer{min-height:100vh;background:radial-gradient(80vmax 60vmax at 15% 0%,#172c67,transparent 65%),#070d20;color:#f5f7ff;padding:clamp(16px,3vw,36px);font-family:Inter,system-ui,sans-serif;box-sizing:border-box}
+ #auction-viewer .vhead{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap;margin-bottom:25px}#auction-viewer .vhead h1{font-size:clamp(23px,4vw,38px);margin:0;letter-spacing:.04em}#auction-viewer .muted{color:#a9b6d4}
+ #auction-viewer .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin:18px 0 28px}#auction-viewer .stat,#auction-viewer .team{background:#111d39;border:1px solid #2c3c61;border-radius:16px;padding:17px}#auction-viewer .stat small{color:#a9b6d4;display:block;margin-bottom:8px}#auction-viewer .stat b{font-size:clamp(22px,3vw,30px)}
+ #auction-viewer h2{font-size:21px;margin:24px 0 12px}#auction-viewer .teams{display:grid;grid-template-columns:repeat(auto-fit,minmax(255px,1fr));gap:12px}#auction-viewer .teamtop{display:flex;justify-content:space-between;gap:10px;align-items:center}#auction-viewer .teamtop b{font-size:17px}#auction-viewer .teamtop strong{color:#a9c2ff}#auction-viewer ul{padding-left:20px;margin:12px 0 0;color:#d8e0f2}#auction-viewer li{padding:4px 0;font-size:14px}#auction-viewer .feed{background:#111d39;border:1px solid #2c3c61;border-radius:16px;overflow:hidden}#auction-viewer table{width:100%;border-collapse:collapse}#auction-viewer th,#auction-viewer td{text-align:left;padding:12px 14px;border-bottom:1px solid #293858;font-size:14px}#auction-viewer th{color:#a9b6d4;font-size:12px;text-transform:uppercase}#auction-viewer .pill{border-radius:99px;padding:4px 9px;font-size:11px;font-weight:800;background:#173f35;color:#8ef0c1}#auction-viewer .pill.uns{background:#4a2b1d;color:#ffc28d}#auction-viewer .empty{padding:20px;color:#a9b6d4}
+ `;document.head.append(style);
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const filled=p=>p&&(p.no||p.name||p.amt);
+ const stats=()=>{const teams=S.teams||[],sold=teams.reduce((a,t)=>a+(t.players||[]).filter(filled).length,0),uns=(S.unsold||[]).length,remaining=Math.max(0,(S.wheelN||0)-(S.removed||[]).length);return{teams,sold,uns,remaining}};
+ function viewerMarkup(){const {teams,sold,uns,remaining}=stats();const budget=Number(S.budget)||0;const last=S.lastSale||(()=>{for(let i=teams.length-1;i>=0;i--){const ps=teams[i].players||[];for(let j=ps.length-1;j>=0;j--){const p=ps[j];if(filled(p))return{p,t:teams[i]}}}return null})();const spinResult=S.lastSpin||null;
+ const teamHtml=teams.map(t=>{const ps=(t.players||[]).filter(filled);const spend=ps.reduce((a,p)=>a+(Number(p.amt)||0),0);return `<article class="team"><div class="teamtop"><b>${esc(t.name)}</b><strong>${ps.length}/11 players</strong></div><p class="muted" style="font-size:13px;margin:8px 0">Spent ₹${spend.toLocaleString('en-IN')} · Balance ₹${(budget-spend).toLocaleString('en-IN')} · Need ${Math.max(0,11-ps.length)}</p><ul>${ps.length?ps.map(p=>`<li><b>#${esc(p.no||p.page||'—')}</b> · ${esc(p.name||'Player')} · ₹${(Number(p.amt)||0).toLocaleString('en-IN')}</li>`).join(''):'<li class="muted">No players sold yet</li>'}</ul></article>`}).join('');
+ const soldRows=teams.flatMap(t=>(t.players||[]).filter(filled).map(p=>({p,t}))).map(({p,t})=>`<tr><td>#${esc(p.no||p.page||'—')}</td><td>${esc(p.name||'Player')}</td><td>${esc(t.name)}</td><td>₹${(Number(p.amt)||0).toLocaleString('en-IN')}</td><td><span class="pill">SOLD</span></td></tr>`).join('');
+ const unsRows=(S.unsold||[]).map(n=>`<tr><td>#${esc(n)}</td><td>—</td><td>—</td><td>—</td><td><span class="pill uns">UNSOLD</span></td></tr>`).join('');
+ return `<div class="vhead"><div><h1>AUCTION BY ALWIN</h1><div class="muted">LIVE AUCTION · PUBLIC VIEW</div></div><div class="muted" id="live-status">● LIVE SYNC CONNECTED</div></div>
+ <div class="stats"><div class="stat"><small>Current spin number</small><b>${spinResult?'#'+esc(spinResult.number):'—'}</b></div><div class="stat"><small>Players sold</small><b>${sold}</b></div><div class="stat"><small>Players unsold</small><b>${uns}</b></div><div class="stat"><small>Players remaining on wheel*</small><b>${remaining}</b></div><div class="stat"><small>Teams</small><b>${teams.length}</b></div></div>
+ <h2>Latest recorded sale</h2><div class="feed">${last?`<table><thead><tr><th>Player no.</th><th>Player</th><th>Team</th><th>Amount</th></tr></thead><tbody><tr><td>#${esc(last.p.no||last.p.page||'—')}</td><td>${esc(last.p.name||'Player')}</td><td>${esc(last.t.name)}</td><td>₹${(Number(last.p.amt)||0).toLocaleString('en-IN')}</td></tr></tbody></table>`:'<div class="empty">No player has been sold yet.</div>'}</div>
+ <h2>Team-wise squads and balances</h2><div class="teams">${teamHtml}</div>
+ <h2>Auction results</h2><div class="feed">${soldRows||unsRows?`<table><thead><tr><th>No.</th><th>Player</th><th>Team</th><th>Amount</th><th>Status</th></tr></thead><tbody>${soldRows}${unsRows}</tbody></table>`:'<div class="empty">Auction results will appear here.</div>'}</div>
+ <p class="muted" style="font-size:12px;margin-top:20px">*Wheel remaining is calculated from configured numbers minus removed numbers. Players added outside the configured range may affect this estimate.</p>`}
+ function renderViewer(){let root=document.getElementById('auction-viewer');if(!root){root=document.createElement('div');root.id='auction-viewer';document.body.append(root)}root.innerHTML=viewerMarkup()}
+ function authUI(){document.querySelector('.wrap').style.display='none';const box=document.createElement('div');box.id='auction-auth';box.innerHTML=`<div class="panel"><h1>AUCTION ADMIN</h1><p>Sign in with the authorised administrator account to control the live auction.</p><form id="admin-login"><label>Email</label><input id="admin-email" type="email" autocomplete="username" value="${ADMIN_EMAIL}" required><label>Password</label><input id="admin-password" type="password" autocomplete="current-password" required><div class="err" id="login-error"></div><button type="submit">Sign in to Admin Panel</button></form><p style="font-size:12px">Admin access is restricted to the authorised email account.</p></div>`;document.body.append(box);box.querySelector('form').addEventListener('submit',async e=>{e.preventDefault();const b=box.querySelector('button'),err=box.querySelector('#login-error');b.disabled=true;b.textContent='Signing in…';err.textContent='';const email=box.querySelector('#admin-email').value.trim().toLowerCase(),password=box.querySelector('#admin-password').value;const {data,error}=await sb.auth.signInWithPassword({email,password});if(error||email!==ADMIN_EMAIL){await sb.auth.signOut();err.textContent=error?error.message:'This account is not authorised.';b.disabled=false;b.textContent='Sign in to Admin Panel';return}session=data.session;box.remove();document.querySelector('.wrap').style.display='';await startAdmin()})}
+ async function readCloud(){const {data,error}=await sb.from('auction_state').select('payload').eq('id',1).maybeSingle();if(error)throw error;if(data?.payload){S=Object.assign(fresh(),data.payload);S.unsold=S.unsold||[];localStorage.setItem(KEY,JSON.stringify(S));return true}return false}
+ async function writeCloud(){if(!session||mode!=='admin')return;const payload=JSON.parse(JSON.stringify(S));const {error}=await sb.from('auction_state').upsert({id:1,payload,updated_by:session.user.id,updated_at:new Date().toISOString()},{onConflict:'id'});if(error){console.error(error);if(window.toast)toast('Cloud save failed: '+error.message,'err')}}
+ window.auctionCloudSave=()=>{if(mode!=='admin'||!session)return;clearTimeout(saveTimer);saveTimer=setTimeout(writeCloud,300)};
+ function subscribe(){if(channel)sb.removeChannel(channel);channel=sb.channel('auction-state-live').on('postgres_changes',{event:'UPDATE',schema:'public',table:'auction_state',filter:'id=eq.1'},payload=>{if(!payload.new?.payload)return;S=Object.assign(fresh(),payload.new.payload);S.unsold=S.unsold||[];localStorage.setItem(KEY,JSON.stringify(S));if(mode==='viewer')renderViewer();else if(!document.querySelector('.ov'))render()}).subscribe(status=>{const el=document.getElementById('live-status');if(el)el.textContent=status==='SUBSCRIBED'?'● LIVE SYNC CONNECTED':'○ RECONNECTING…'})}
+ async function startAdmin(){try{await readCloud();render();subscribe();}catch(e){toast('Could not load cloud auction: '+e.message,'err')}}
+ async function startViewer(){document.querySelector('.wrap').style.display='none';const {data,error}=await sb.from('auction_state').select('payload').eq('id',1).maybeSingle();if(error){document.body.insertAdjacentHTML('beforeend',`<div id="auction-viewer">Could not load live auction: ${esc(error.message)}</div>`);return}if(data?.payload)S=Object.assign(fresh(),data.payload);S.unsold=S.unsold||[];renderViewer();subscribe()}
+ const _cloudResult=result;result=function(k,v){S.lastSpin={number:v,kind:k==='uns'?'unsold':'main',at:new Date().toISOString()};save();return _cloudResult(k,v)};const _cloudSold=soldAnim;soldAnim=async function(pg,amt,t){const found=soldTo(pg);S.lastSale={p:found?found.p:{no:pg,name:'Player '+pg,amt},t:{name:t.name},at:new Date().toISOString()};save();return _cloudSold(pg,amt,t)};
+ async function boot(){if(mode==='viewer'){await startViewer();return}document.querySelector('.wrap').style.display='none';const {data}=await sb.auth.getSession();if(data.session){session=data.session;if(session.user.email?.toLowerCase()===ADMIN_EMAIL){document.querySelector('.wrap').style.display='';await startAdmin();return}await sb.auth.signOut()}authUI()}
+ boot();
+})();
 </script>
-<script type="module">
-import {
-  login, logout, saveAuction, getAuction, watchAuction,
-  uploadPdf, isAdmin, queueSave, statusText, onAuthStateChanged
-} from "./firebase.js";
 
-window.auctionCloud = {
-  login, logout, saveAuction, getAuction, watchAuction,
-  uploadPdf, isAdmin, queueSave, statusText
-};
-
-let applyingSnapshot = false;
-let lastStateJson = '';
-
-watchAuction(data => {
-  if (!data) return;
-  const state = data.state || data;
-  if (!state || !Array.isArray(state.teams)) return;
-  const json = JSON.stringify(state);
-  if (json === lastStateJson) return;
-  lastStateJson = json;
-  const localJson = JSON.stringify(window.A7AuctionBridge.getState());
-  if (json !== localJson) {
-    applyingSnapshot = true;
-    window.A7AuctionBridge.applyState(state);
-    applyingSnapshot = false;
-  }
-  window.A7CloudSetStatus('Connected · receiving live auction updates', false);
-}, error => {
-  console.error('Auction cloud listener:', error);
-  window.A7CloudSetStatus('Cloud unavailable · check Firestore rules or internet', false);
-});
-
-onAuthStateChanged(user => {
-  if (user) window.A7CloudSetStatus('Admin signed in · changes sync automatically', true);
-  else window.A7CloudSetStatus('View-only mode · sign in on the admin device to save', false);
-});
-
-window.A7CloudReady = true;
-</script>
 </body>
 </html>
