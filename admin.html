@@ -836,7 +836,7 @@ function openStudio(r){const k=r==='t'?'w2':'w';let w=ST[k]&&!ST[k].closed?ST[k]
  async function boot(){if(mode==='viewer'){await startViewer();return}document.querySelector('.wrap').style.display='none';const {data}=await sb.auth.getSession();if(data.session){session=data.session;if(session.user.email?.toLowerCase()===ADMIN_EMAIL){document.querySelector('.wrap').style.display='';await startAdmin();return}await sb.auth.signOut()}authUI()}
  boot();
 })();
-</script>
+<\/script>
 
 </body></html>');w.document.close();
  const s=w.document.createElement('script');s.textContent='window.__role="'+(r==='t'?'t':'a')+'";('+studioMain.toString()+')()';w.document.body.appendChild(s);w.focus();toast((r==='t'?'Teams':'Auction')+' studio opened','ok');setTimeout(stLive,300)}
